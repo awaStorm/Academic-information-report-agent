@@ -12,7 +12,6 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.utils.config_loader import CONFIG
-from src.agent.analyzer import run_analysis_flow
 from src.agent.pusher import Pusher
 from src.agent.database import AgentMemory
 from datetime import datetime
@@ -72,18 +71,13 @@ class SchedulerService:
         logger.info(f"⏰ 定时任务开始执行 | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         self.last_run_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         try:
-            # 扫描检查清单：按卡片顺序抓取通用网站信源（清单为空则静默跳过）
-            from src.collectors.scrapers.generic_scraper import run_generic_scraper
-            generic_result = run_generic_scraper()
-            if not generic_result.get("skipped"):
-                logger.info(f"通用信源扫描: {generic_result.get('message')}")
-                # 抓取结果必须合入 full_intelligence_stream，分析层才读得到
-                from src.processors.mergers.final_merger import FinalMerger
-                merge_result = FinalMerger().merge_intelligence()
-                if merge_result.get("success"):
-                    logger.info(f"通用信源已合流: {merge_result.get('count')} 条")
-            # 公众号 targets 由信源卡片工作台写回，微信采集链无需在此重复处理
-            result = run_analysis_flow()
+            # v2.7：定时任务与对话/full_flow 走同一条信源雷达主线（清单顺序、全部信源）。
+            # 登录态失效的内核会如实返回失败，不阻塞其它信源的分析。
+            from src.collectors.engine import run_full_pipeline
+            result = run_full_pipeline()
+            if isinstance(result, dict):
+                scan = result.get("scan", {})
+                logger.info(f"清单扫描: {scan.get('message')} | 失败信源: {scan.get('failed_cards', [])}")
             success = result.get("success", False) if isinstance(result, dict) else bool(result)
             if success:
                 self.failure_count = 0

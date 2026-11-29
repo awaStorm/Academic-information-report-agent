@@ -240,18 +240,18 @@ def _filter_expired_items_conservative(raw_data: list, today_str: str) -> list:
     return filtered
 
 def _normalize_platform(source: str) -> str:
-    """将 AI 输出的 source 字段归一化为 'wechat' / 'chaoxing'"""
+    """将 AI 输出的 source 字段归一化为 'wechat' / 'chaoxing' / 'generic'。
+
+    v2.7：信源雷达的网站卡片产出 platform='generic:<card_id>'，归入 'generic'，
+    不再错误地默认成 'wechat'。未知来源标 'unknown' 交由前端兜底显示。
+    """
     if not source or source == "unknown":
         return "unknown"
     s = source.lower()
-    for kw in ("wechat", "chaoxing"):
+    for kw in ("wechat", "chaoxing", "generic"):
         if kw in s:
             return kw
-    first = source.split(":")[0].strip().lower()
-    for kw in ("wechat", "chaoxing"):
-        if kw in first:
-            return kw
-    return "wechat"
+    return "unknown"
 
 def generate_report(already_pushed_titles: list = None):
     """
@@ -326,10 +326,10 @@ def generate_report(already_pushed_titles: list = None):
 
 ## 格式要求
 1. source 字段必须严格填入「平台:账号名」格式，其中：
-   - 平台：直接取原始数据的"平台"字段值（wechat 或 chaoxing）
-   - 账号名：直接取原始数据的"账号"字段值（即发布该消息的公众号/通知源名称），不要替换或改写
+   - 平台：直接取原始数据的"平台"字段值（可能是 wechat、chaoxing，或信源雷达网站卡片的 generic:xxx），原样保留，不要改成固定枚举
+   - 账号名：直接取原始数据的"账号"字段值（即发布该消息的公众号/通知源/网站名称），不要替换或改写
    - 如果你想补充更细粒度的来源信息（如具体工作室、部门等），在账号名后用中文括号标注
-   - 示例：wechat:校团委、chaoxing:教务处
+   - 示例：wechat:校团委、chaoxing:教务处、generic:竞赛官网
 2. deadline 字段：必须是 YYYY-MM-DD 格式（如 2026-06-28），如果无法提取具体日期则为 null
 3. link 字段：如果原数据中有完整的 http/https 链接则填入，否则留空字符串。绝对不要填入 ID、数字或其他非 URL 内容。
 4. event_date 字段：YYYY-MM-DD 或 null

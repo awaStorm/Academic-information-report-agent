@@ -138,9 +138,7 @@ def update_card(card_id: str, **fields) -> Optional[SourceCard]:
 
 
 def remove_card(card_id: str) -> bool:
-    card = get_card(card_id)
-    if card and is_system_card(card):
-        return False  # 系统内置卡片（超星/微信内核）不可删除
+    # v2.7：专用内核卡（超星/微信）已是普通编排项，可删除。
     with _connect() as conn:
         conn.execute("DELETE FROM checklist WHERE card_id = ?", (card_id,))
         # 同步清理所有微信容器 children 里的引用，避免留下指向已删除卡片的脏 id
@@ -173,9 +171,7 @@ def add_to_checklist(card_id: str, enabled: bool = True) -> bool:
 
 
 def remove_from_checklist(card_id: str) -> bool:
-    card = get_card(card_id)
-    if card and is_system_card(card):
-        return False  # 系统卡必须留在清单里
+    # v2.7：专用内核卡可撤下清单（回到仓库），不再强制常驻。
     with _connect() as conn:
         cur = conn.execute("DELETE FROM checklist WHERE card_id = ?", (card_id,))
         if cur.rowcount == 0:
@@ -260,49 +256,29 @@ def sync_wechat_targets() -> List[str]:
 
 
 def ensure_system_cards() -> int:
-    """确保超星/微信两张系统内置卡片存在并在检查清单最前。
+    """首次运行时补建超星/微信两张专用内核卡（幂等）。
 
-    它们是项目原有采集内核的“可视化占位”，不代表新的抓取实现：
-      - 超星对应 Scraper().fetch_and_save
-      - 微信对应 WechatScraper().run_scraper_flow（目标来自 wechat.targets，由公众号卡片写回）
-    返回本次新建的卡片数（0 表示已存在）。应用启动时调用一次即可。
+    v2.7：这两张卡已是清单里的普通编排项——可排序、停用、撤下、删除。
+    因此本函数只在「卡片从未存在过」时补建（新用户开箱即用），
+    不再强制置顶、不再把用户主动删除/撤下的卡补回、不再每次启动重排顺序。
+    返回本次新建的卡片数。
     """
     created = 0
     specs = [
-        (CARD_TYPE_CHAOXING, "超星通知（系统内置）",
-         {"kernel": "chaoxing_scraper"}, "由超星采集内核抓取，不经过通用抓取器；不可删除"),
-        (CARD_TYPE_WECHAT_SYSTEM, "微信公众号（系统内置）",
-         {"kernel": "wechat_scraper"}, "监控目标由信源卡片中的公众号写回；不可删除"),
+        (CARD_TYPE_CHAOXING, "超星通知（专用内核）",
+         {"kernel": "chaoxing_scraper"}, "由超星采集内核抓取（需 Cookie 登录）；可在清单中排序/停用/删除"),
+        (CARD_TYPE_WECHAT_SYSTEM, "微信公众号（专用内核）",
+         {"kernel": "wechat_scraper"}, "监控目标由信源卡片中的公众号写回；可在清单中排序/停用/删除"),
     ]
+    # 仅当数据库里一张卡都没有（全新安装）时才补建默认两张内核卡。
+    # 用户一旦删掉某张卡，list_cards() 不再为空，后续启动不会再自动补回——尊重编排意图。
+    if list_cards():
+        return 0
     for card_type, name, config, note in specs:
-        existing = [c for c in list_cards(card_type) if c["id"].startswith("system-")]
-        if existing:
-            continue
         cid = f"system-{card_type}"
         add_card(card_type, name, config, verified=True, note=note, card_id=cid)
+        add_to_checklist(cid, enabled=True)
         created += 1
-    # 系统卡片排到清单最前（已存在但被移出清单时也补回）
-    for card_type in (CARD_TYPE_CHAOXING, CARD_TYPE_WECHAT_SYSTEM):
-        cid = f"system-{card_type}"
-        with _connect() as conn:
-            row = conn.execute("SELECT 1 FROM checklist WHERE card_id = ?", (cid,)).fetchone()
-            if row is None:
-                conn.execute("INSERT INTO checklist (card_id, sort_order, enabled) VALUES (?, ?, 1)",
-                             (cid, 0))
-    # 统一重排：超星 → 微信 → 其余（保证遍历顺序稳定、system 卡始终在前）
-    with _connect() as conn:
-        rows = conn.execute("""
-            SELECT cl.card_id, c.type FROM checklist cl
-            JOIN source_cards c ON c.id = cl.card_id
-            ORDER BY cl.sort_order
-        """).fetchall()
-        priority = {f"system-{CARD_TYPE_CHAOXING}": 0, f"system-{CARD_TYPE_WECHAT_SYSTEM}": 1}
-        ordered = sorted(
-            [r["card_id"] for r in rows],
-            key=lambda cid: priority.get(cid, 2),
-        )
-        for idx, cid in enumerate(ordered):
-            conn.execute("UPDATE checklist SET sort_order = ? WHERE card_id = ?", (idx, cid))
     return created
 
 

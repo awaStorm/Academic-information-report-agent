@@ -160,7 +160,7 @@ export const ChecklistRow: React.FC<ChecklistRowProps> = ({ entry, card, onToggl
         {cardTypeIcon(entry.type)}
         <span className="text-sm text-gray-200 flex-1 truncate">{entry.name}</span>
         {isSystemCard(entry.type) && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 flex-shrink-0">系统内置</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 flex-shrink-0">专用内核</span>
         )}
         <button aria-label={expanded ? "收起详情" : "展开详情"} title={expanded ? "收起详情" : "展开详情"}
           className="text-gray-600 hover:text-accent-light transition-colors flex-shrink-0" onClick={() => setExpanded(v => !v)}>
@@ -173,12 +173,10 @@ export const ChecklistRow: React.FC<ChecklistRowProps> = ({ entry, card, onToggl
           className="accent-violet-500 cursor-pointer"
           title="启用/停用该信源"
         />
-        {!isSystemCard(entry.type) && (
-          <button aria-label="撤下到仓库" title="撤下到仓库（卡片保留在候选卡片库，可再次加入）"
-            className="text-gray-600 hover:text-amber-400 transition-colors" onClick={onRemove}>
-            <Minus size={13} />
-          </button>
-        )}
+        <button aria-label="撤下到仓库" title="撤下到仓库（卡片保留在候选卡片库，可再次加入）"
+          className="text-gray-600 hover:text-amber-400 transition-colors" onClick={onRemove}>
+          <Minus size={13} />
+        </button>
       </div>
       {expanded && (
         <div className="px-3 pb-3 pt-1 border-t border-white/5 space-y-1.5 text-[11px] leading-relaxed">

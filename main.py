@@ -26,57 +26,28 @@ def main():
     print(f"🚀 {get_display_name()} 启动 | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"==========================================")
 
-    # --- 第一阶段：原始情报抓取 (Raw Data) ---
-    print("\n📡 [Step 1: Data Collection]")
+    # v2.7：CLI 与对话/定时任务走同一条信源雷达主线。
+    # 按清单顺序采集全部信源 → 处理精炼 → 合流 → AI 分析 → 推送，一次完成。
+    print("\n📡 [信源雷达] 按检查清单扫描全部信源...")
     try:
-        from src.collectors.scrapers.scraper import Scraper
-        from src.collectors.scrapers.wechat_scraper import WechatScraper
-        print("👉 正在启动超星通知抓取...")
-        Scraper().fetch_and_save()
-        print("👉 正在启动微信公众号抓取...")
-        WechatScraper().run_scraper_flow()
-        print("👉 正在按检查清单扫描通用网站信源...")
-        from src.collectors.scrapers.generic_scraper import run_generic_scraper
-        generic = run_generic_scraper()
-        print(f"   通用信源: {generic.get('message', '无')}")
-    except Exception as e:
-        print(f"❌ 采集阶段发生致命错误: {e}")
-        return
+        from src.collectors.engine import run_full_pipeline
 
-    # --- 第二阶段：多维解析与合流 (Processing) ---
-    print("\n🧪 [Step 2: Parsing & Refining]")
-    try:
-        from src.processors.extractors.wechat_parser import WechatParser
-        from src.processors.data_processor import DataProcessor
-        from src.processors.extractors.content_extractor import ContentExtractor
-        from src.processors.mergers.final_merger import FinalMerger
+        def _progress(current, total, msg):
+            print(f"   📊 ({current}/{total}) {msg}")
 
-        print("👉 正在解析微信网页正文...")
-        WechatParser().run_parser()
-        print("👉 正在清洗超星原始 JSON...")
-        DataProcessor().run()
-        print("👉 正在执行全平台字段对齐...")
-        ContentExtractor().clean_and_refine()
-        print("👉 正在合并情报流...")
-        FinalMerger().merge_intelligence()
-        print("✅ 数据处理与合流全部完成。")
-    except Exception as e:
-        print(f"❌ 数据处理阶段发生致命错误: {e}")
-        return
-
-    # --- 第三阶段：AI 深度分析与精准推送 (Agent Core) ---
-    print("\n🧠 [Step 3: AI Intelligence & Memory Push]")
-    try:
-        from src.agent.analyzer import run_analysis_flow
-        result = run_analysis_flow()
+        result = run_full_pipeline(progress_callback=_progress)
+        scan = result.get("scan", {}) if isinstance(result, dict) else {}
+        print(f"   清单扫描: {scan.get('message', '无')}")
+        if scan.get("failed_cards"):
+            print(f"   ⚠️ 失败信源: {', '.join(scan['failed_cards'])}")
         if result.get("success") and result.get("pushed", 0) > 0:
-            print("✨ 校园情报 Agent 任务圆满执行完毕。")
+            print("✨ 情报 Agent 任务圆满执行完毕。")
         elif result.get("success"):
             print("⚠️ 流程已结束，但今日无新增核心情报需要推送。")
         else:
-            print(f"❌ 分析流程执行失败: {result.get('message', '未知错误')}")
+            print(f"❌ 流程未成功: {result.get('message', result.get('pipeline', '未知错误'))}")
     except Exception as e:
-        print(f"❌ AI 分析推送阶段发生致命错误: {e}")
+        print(f"❌ 执行发生致命错误: {e}")
 
     print(f"\n==========================================")
     print(f"🏁 任务调度结束 | {datetime.now().strftime('%H:%M:%S')}")

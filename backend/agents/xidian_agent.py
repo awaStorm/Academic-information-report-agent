@@ -21,7 +21,8 @@ load_dotenv()
 from backend.core.base_agent import BaseAgent
 from backend.ws.connection_manager import manager
 from tools_config import TOOLS_METADATA, execute_tool
-from src.utils.config_loader import CONFIG, get_identity_prompt, get_display_name as cfg_display_name
+from src.utils.config_loader import CONFIG, get_display_name as cfg_display_name
+from src.utils.agent_prompt import build_system_prompt
 from src.utils.llm_client import (
     build_llm_client,
     call_with_retry,
@@ -58,19 +59,7 @@ class XidianAgent(BaseAgent):
         self.system_prompt = {
             "role": "system",
             "content": (
-                get_identity_prompt() + "\n"
-                "你有权访问超星通知、微信公众号数据、本地数据库以及推送工具。\n\n"
-                "## 执行准则\n"
-                "1. 链路逻辑：采集 -> 处理 -> 解析 -> 合流 -> 分析 -> 推送。\n"
-                "2. 交互性：在执行耗时工具前，先口头告知用户你的计划。\n"
-                "3. 异常处理：若工具返回 error_type 为 SESSION_EXPIRED 或 AUTH（登录失效/凭证缺失），立即调用对应的扫码登录工具（微信情报用 harvest_weread_session，超星用 harvest_chaoxing_session），登录完成后自动重跑之前中断的抓取。\n"
-                "4. 去重机制：analyze_and_push_intelligence 工具内部已完成代码级去重（基于 raw_hash 和标题精确匹配），你不需要担心重复推送问题。\n"
-                "5. 时间敏感性：当前系统时间已注入每条用户消息，如果数据采集结果与昨天一致，可能确实是没有新情报，不要误判为'需要补充抓取'。\n"
-                "6. 空数据保护：如果没有新情报，直接返回'无新情报'，不要无中生有或推送空消息。\n"
-                "7. 采集失败必须如实区分：run_wechat_scraper 返回 success=false 时严禁说成'没有新情报'，需按 error_type 说明真实原因——SESSION_EXPIRED/AUTH 需扫码；RATE_LIMITED 为限流（稍后重试即可，无需扫码）；SOURCE_UNAVAILABLE/NOT_FOUND 为数据源异常或目标号未被收录。只有 success=true 且 count=0 才是'确实没有新文章'。返回值含 failed_targets 时，需告知用户哪些公众号失败及原因。\n"
-                "8. 尊重用户的显式指令：如果用户明确要求「扫码登录」「重试」「再抓一次」，即使你判断可能无效，也必须照办——可以先说明你的判断，但不得替用户拒绝，更不得以'这样做没用'为由不执行。\n"
-                "9. 回复简洁：先给结论与关键事实（失败数量、error_type、错误码等可核验信息），再给必要说明；同一个结论只讲一次，不反复论证、不长篇铺垫。\n"
-                "10. 信源扩展：当用户要求适配不同学校、寻找特定竞赛/通知渠道、或自定义信源时，用 discover_source_cards 生成候选卡片（网站大卡片+公众号小卡片），用 list_source_cards 查看，用 add_card_to_checklist 加入检查清单，用 remove_card 删除。信源不局限于超星/微信预设；网站卡片会在生成时做可达性验证，未验证的如实告知用户由其决定。生成后不要擅自把所有卡片都加入清单，先让用户确认。\n"
+                build_system_prompt()
             )
         }
 
@@ -386,24 +375,14 @@ class XidianAgent(BaseAgent):
             await self._send_log(session_id, "err", f"❌ 微信采集失败({err}): {msg}")
 
     async def _run_full_flow(self, session_id: str):
-        """执行完整流程（异步）"""
-        from src.collectors.scrapers.scraper import Scraper
-        from src.collectors.scrapers.wechat_scraper import WechatScraper
-        from src.processors.data_processor import DataProcessor
-        from src.processors.extractors.wechat_parser import WechatParser
-        from src.processors.extractors.content_extractor import ContentExtractor
-        from src.processors.mergers.final_merger import FinalMerger
-        from src.agent.analyzer import run_analysis_flow
+        """执行完整流程（异步）：统一走信源雷达清单引擎。"""
+        from src.collectors.engine import run_full_pipeline
 
-        # 所有同步重活（含 Playwright 同步 API、requests 长抓取）都必须丢到线程池：
-        #   1) Playwright Sync API 在 asyncio 事件循环线程里调用会直接抛错
-        #      （"It looks like you are using Playwright Sync API inside the asyncio loop"），
-        #      而「微信登录态自愈」需要拉起浏览器，一定会踩到；
-        #   2) 采集/分析本身耗时数分钟，同步执行会把整个后端的 WebSocket 与 HTTP 一起卡死。
+        # 同步重活（Playwright 同步 API、requests 长抓取、LLM 分析）必须丢线程池，
+        # 否则会卡死事件循环上的 WebSocket/HTTP；回调经 run_coroutine_threadsafe 投递回来。
         loop = asyncio.get_running_loop()
 
         def _progress_callback(current, total, msg):
-            # 该回调运行在工作线程中，必须用 run_coroutine_threadsafe 投递回主事件循环
             try:
                 asyncio.run_coroutine_threadsafe(
                     self._send_log(session_id, "tool", f"📊 ({current}/{total}) {msg}"),
@@ -412,48 +391,17 @@ class XidianAgent(BaseAgent):
             except Exception:
                 pass
 
-        # 系统内置卡片（超星/微信）的启用状态来自检查清单，停用后跳过对应采集内核
-        from src.utils.source_store import list_checklist
-        enabled_ids = {
-            i["card"]["id"] for i in list_checklist()
-            if i["enabled"] and i["card"]["enabled"]
-        }
-        chaoxing_on = "system-chaoxing" in enabled_ids
-        wechat_on = "system-wechat_system" in enabled_ids
+        await self._send_log(session_id, "status", "📡 按信源雷达清单开始扫描...")
+        result = await asyncio.to_thread(run_full_pipeline, progress_callback=_progress_callback)
 
-        await self._send_log(session_id, "status", "📡 开始采集...")
-        if chaoxing_on:
-            await asyncio.to_thread(Scraper().fetch_and_save, progress_callback=_progress_callback)
-        else:
-            await self._send_log(session_id, "status", "ℹ️ 超星信源已停用，跳过采集")
-        wx_result = (await asyncio.to_thread(
-            WechatScraper().run_scraper_flow, progress_callback=_progress_callback)
-            if wechat_on else {"success": True, "count": 0, "message": "微信信源已停用，跳过采集"})
-        # 微信采集结果必须上报：失败要可见，不能与「确实没有新文章」混为一谈
-        if wechat_on:
+        # 微信采集失败要可见，不能与「确实没有新文章」混为一谈
+        scan = result.get("scan", {}) if isinstance(result, dict) else {}
+        wx_result = scan.get("wechat")
+        if isinstance(wx_result, dict) and wx_result.get("success") is False:
             await self._report_wechat_result(session_id, wx_result)
 
-        # 按信源卡片的检查清单顺序抓取通用网站信源（清单为空会静默跳过）
-        from src.collectors.scrapers.generic_scraper import run_generic_scraper
-        generic_result = await asyncio.to_thread(
-            run_generic_scraper, progress_callback=_progress_callback)
-        if not generic_result.get("skipped"):
-            await self._send_log(session_id, "status",
-                                 f"🌐 {generic_result.get('message')}")
-        await self._send_log(session_id, "status", "🧹 开始处理...")
-        await asyncio.to_thread(WechatParser().run_parser, progress_callback=_progress_callback)
-        await asyncio.to_thread(DataProcessor().run, progress_callback=_progress_callback)
-        await asyncio.to_thread(ContentExtractor().clean_and_refine, progress_callback=_progress_callback)
-        await asyncio.to_thread(FinalMerger().merge_intelligence, progress_callback=_progress_callback)
-
-        await self._send_log(session_id, "status", "🧠 开始 AI 分析...")
-        result = await asyncio.to_thread(run_analysis_flow, progress_callback=_progress_callback)
-
-        # 完整流程结束后，清理上下文（防止 Token 滚雪球）
         self._trim_history(session_id, max_rounds=3)
 
-        # 微信采集失败不应中断整轮（超星数据仍可能有效），但必须让前端/LLM 看得到失败原因，
-        # 否则「抓取失败」会再次被「分析完成」掩盖
         if isinstance(result, dict) and isinstance(wx_result, dict) and not wx_result.get("success"):
             result = dict(result)
             result["wechat_error"] = {
@@ -463,33 +411,22 @@ class XidianAgent(BaseAgent):
         return result
 
     async def _run_scrape(self, session_id: str):
-        """仅执行采集"""
-        from src.collectors.scrapers.scraper import Scraper
-        from src.collectors.scrapers.wechat_scraper import WechatScraper
+        """仅执行采集：统一走信源雷达清单引擎，不做处理/合流/分析。"""
+        from src.collectors.engine import run_checklist_scan
 
-        from src.utils.source_store import list_checklist
-        from src.collectors.scrapers.generic_scraper import run_generic_scraper
-        enabled_ids = {
-            i["card"]["id"] for i in list_checklist()
-            if i["enabled"] and i["card"]["enabled"]
-        }
-        await self._send_log(session_id, "status", "📡 开始采集...")
-        # 同 _run_full_flow：同步长任务必须放线程池，否则 Playwright Sync API 会直接报错
-        if "system-chaoxing" in enabled_ids:
-            await asyncio.to_thread(Scraper().fetch_and_save)
-        wx_result = (await asyncio.to_thread(WechatScraper().run_scraper_flow)
-                     if "system-wechat_system" in enabled_ids
-                     else {"success": True, "count": 0, "message": "微信信源已停用"})
-        await self._report_wechat_result(session_id, wx_result)
-        generic_result = await asyncio.to_thread(run_generic_scraper)
-        if not generic_result.get("skipped"):
-            await self._send_log(session_id, "status", f"🌐 {generic_result.get('message')}")
+        await self._send_log(session_id, "status", "📡 按信源雷达清单开始采集...")
+        # 同步长任务放线程池，避免 Playwright Sync API 在事件循环线程报错
+        result = await asyncio.to_thread(run_checklist_scan)
 
-        # 采集阶段的结果如实回传：微信失败不算「采集完成」
+        wx_result = result.get("wechat")
+        if isinstance(wx_result, dict):
+            await self._report_wechat_result(session_id, wx_result)
+
         wx_ok = isinstance(wx_result, dict) and bool(wx_result.get("success"))
-        wx_msg = (wx_result or {}).get("message") if isinstance(wx_result, dict) else ""
         return {
-            "success": wx_ok,
-            "message": wx_msg or ("采集完成" if wx_ok else "微信采集失败"),
+            "success": result.get("success", False),
+            "message": result.get("message"),
             "wechat": wx_result,
+            "cards": result.get("cards", []),
+            "failed_cards": result.get("failed_cards", []),
         }

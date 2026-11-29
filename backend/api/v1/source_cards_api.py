@@ -109,10 +109,7 @@ async def checklist_enable(card_id: str, req: EnableRequest):
 
 @router.delete("/{card_id}")
 async def delete_card(card_id: str):
-    from src.utils.card_schema import is_system_card
-    card = source_store.get_card(card_id)
-    if card and is_system_card(card):
-        return {"success": False, "error": "超星/微信为系统内置信源，不可删除（可在清单中停用）"}
+    # v2.7：专用内核卡（超星/微信）已是普通编排项，可删除；删除后不再自动补回。
     return remove_card(card_id)
 
 

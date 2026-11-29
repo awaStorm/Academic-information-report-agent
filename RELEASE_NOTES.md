@@ -1,3 +1,19 @@
+## v2.7.0 更新内容 (2026-11-29)
+
+### 核心：信源雷达成为情报收集唯一主线
+- 此前「按清单从上到下抓取」只对网站卡片子集成立：对话里 LLM 只能调用旧的 `run_chaoxing_scraper`/`run_wechat_scraper`，清单里的网站卡片根本不进情报收集，话术与执行不一致。
+- 新增统一清单扫描引擎 `src/collectors/engine.py`：按检查清单 sort_order 遍历全部启用卡片，按类型分发到对应内核（超星 / 微信读书 / 通用网站抓取），一次完成采集→处理→合流→分析→生成日报→推送。`wechat`/`wechat_group` 卡作为公众号 targets 源由微信内核消费。
+- 对话、定时任务、CLI（`main.py`）、`full_flow`/`scrape` 全部收敛到该引擎，删除四套并存、语义不一的旧编排。
+
+### 破坏性变更（Agent 工具与 prompt）
+- Agent 工具集从 17 个收敛为 8 个：新增单一主工具 `run_checklist_scan`，保留 `harvest_*` 登录续期辅助与 4 个信源卡片管理工具，**移除** `run_chaoxing_scraper`/`run_wechat_scraper`/`process_raw_data`/`refine_data_for_ai`/`parse_wechat_content`/`merge_all_intelligence`/`check_intelligence_memory`/`send_final_report`/`analyze_and_push_intelligence`/`harvest_wechat_session`。
+- 两份 system prompt 合并为单一来源 `src/utils/agent_prompt.py`，删除「超星+微信」固定话术，改为「按清单扫描」。
+- 超星/微信两张专用内核卡从「强制置顶、不可删」降级为清单内普通卡片：可排序、停用、撤下、删除；删除后不再自动补回。首次空库仍会补建默认两张。
+- 平台字段新增 `generic`（网站信源）；仪表盘/日历的三色徽标与筛选、分析 prompt 的取值说明同步更新。
+
+### 验证
+- `py_compile` 通过；工具元数据与映射 8 项完全一致、prompt 无旧话术；引擎按当前 4 项清单（超星→微信→2 张网站卡）顺序分发正确。详见 [BUGFIX_LOG.md](./BUGFIX_LOG.md) 2026-11-29 条目。
+
 ## v2.6.0 更新内容 (2026-11-22)
 
 > 本次为 v2.4.0 之后的累计发布，整合 v2.5.0 / v2.6.0 全部改动。

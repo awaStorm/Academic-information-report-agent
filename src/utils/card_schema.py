@@ -7,10 +7,17 @@ from typing import Any, Dict, List, TypedDict
 CARD_TYPE_WEBSITE = "website"
 CARD_TYPE_WECHAT = "wechat"
 CARD_TYPE_WECHAT_GROUP = "wechat_group"
-# 系统内置信源：对应项目原有的两条采集内核，只作清单展示/顺序占位，不可删除
+# 专用内核信源：超星/微信读书采集内核，需登录态，无法用通用 CSS 抓取替代。
+# v2.7 起它们是清单里的普通编排项——可排序、可停用、可删除，和网站卡一视同仁。
 CARD_TYPE_CHAOXING = "chaoxing"
 CARD_TYPE_WECHAT_SYSTEM = "wechat_system"
 SYSTEM_CARD_TYPES = (CARD_TYPE_CHAOXING, CARD_TYPE_WECHAT_SYSTEM)
+# 采集引擎按此分发：每个 type 映射到对应采集内核/适配器
+KERNEL_BY_TYPE = {
+    CARD_TYPE_CHAOXING: "chaoxing_scraper",
+    CARD_TYPE_WECHAT_SYSTEM: "wechat_scraper",
+    CARD_TYPE_WEBSITE: "generic_scraper",
+}
 
 
 class WebsiteCardConfig(TypedDict, total=False):
@@ -71,5 +78,5 @@ def is_valid_card_type(card_type: str) -> bool:
 
 
 def is_system_card(card: Dict[str, Any]) -> bool:
-    """系统内置卡片（超星/微信采集内核）不能被删除或改抓取配置。"""
+    """是否为专用内核卡（超星/微信）。v2.7 起仅用于前端标识/图标，不再禁止删除或移出。"""
     return str(card.get("type", "")) in SYSTEM_CARD_TYPES

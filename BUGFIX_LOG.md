@@ -4,6 +4,68 @@
 
 ---
 
+## [2026-11-27] v2.6.0 Changed：端口就绪后开浏览器的 loop 从 bat 移入托盘脚本（无窗口）
+
+### Changed
+- 用户在 `start-tray.bat` 加了 `:waitloop`（netstat 轮询 7860 → 开 Edge），但该 loop 会让 bat 窗口持续可见。
+- 改为在 `tray_launcher.py` 的 `start_services()` 末尾用 `_wait_port(7860)` 等待就绪后自动 `_open_browser()`（用 ProgramFiles 环境变量定位 msedge.exe 全路径直开，失败回退默认浏览器），全程在无窗口托盘进程内完成。
+- `start-tray.bat` 删掉 loop，恢复为仅转发 vbs 并快速退出。
+
+### 验证
+- `py_compile` 通过；实测托盘启动后浏览器在前端就绪时自动打开，`logs/tray_launcher.log` 记录 `browser opened`。
+
+---
+
+## [2026-11-29] v2.7.0 Changed：信源雷达成为情报收集唯一主线（架构级重构）
+
+### 根因
+用户发现每次问 Agent 都复述「抓取超星+微信」旧话术，而检查清单里的网站信源根本不进情报收集。审计确认四套编排并存且新主线缺关键环：`run_generic_scraper` 未注册为 LLM 工具，对话路径抓不到网站卡；系统卡被 `ensure_system_cards` 强制置顶、不可删，无法参与编排；两份 system prompt 硬编码超星+微信；定时任务只跑通用抓取、CLI 语义各异。README/RELEASE_NOTES 承诺的「按清单从上到下、不局限预设」只对 website 子集成立。
+
+### Changed（按用户确认的三项决策：内核降级为清单普通卡 / 单一扫描工具+辅助 / 全部入口统一）
+1. **统一引擎** `src/collectors/engine.py`（新增）：`run_checklist_scan()` 按清单 sort_order 遍历全部启用卡，按 type 分发（chaoxing→Scraper、wechat_system→WechatScraper、website→generic_scraper.fetch_card；wechat/wechat_group 作 targets 源），保留各内核既有产物 JSON 格式；`run_full_pipeline()` 在其上完成处理→合流→分析→推送。清单缺某类型时清理对应旧产物，避免陈旧数据合入。
+2. **系统卡降级**：`card_schema.py` 的 chaoxing/wechat_system 从「不可删」改为普通编排项（前端「系统内置」改「专用内核」标签、放开撤下/删除按钮）；`source_store.py` 的 `remove_card`/`remove_from_checklist` 去掉系统卡拦截，`ensure_system_cards()` 改为仅空库首次补建、不再强制置顶与补回；`source_cards_api.py` 放开删除。
+3. **工具集收敛**：`tools_config.py` 从 17 个工具减为 8 个——新增 `run_checklist_scan`，保留 4 个 `harvest_*`/环境辅助 + 4 个信源卡片工具，删除 9 个旧采集/处理/推送工具。
+4. **prompt 单一来源**：新增 `src/utils/agent_prompt.py`，Web Agent 与旧 CLI 共用，删除两份硬编码「超星+微信」话术，改为「按清单扫描」。
+5. **入口统一**：`xidian_agent.py` 的 `_run_full_flow`/`_run_scrape` 收敛到引擎（保留微信失败上报与 wechat_error 注入）；`scheduler_service.py`、`main.py` CLI 改为调 `run_full_pipeline()`；`agent_core.py` 工具/prompt 随之上新。
+6. **下游适配**：`analyzer.py` 平台归一化新增 `generic`、不再默认误归 wechat，分析 prompt 平台说明改为原样保留；`dashboard_api.py` 筛选加 generic；仪表盘/日历平台徽标改三色（绿/蓝/紫），复用现有暗色主题类。
+7. **文档/版本**：README 标题与横幅 v2.7、功能概览改「统一清单采集」；RELEASE_NOTES 加 v2.7.0 章节；FastAPI version 2.6→2.7。
+
+### 验证
+- `py_compile` 全通过；工具元数据/映射 8 项一一对应；prompt 无旧话术、含新主工具；引擎对当前 4 项清单（超星→微信→2 网站卡）类型分发正确；前端 `npm run build`、平台徽标/筛选三分支、系统卡撤下/删除入口在最终回归中确认。
+- **端到端实测（真实推送）**：`run_full_pipeline()` 全链路跑通——采集 4 信源共 86 条（超星 20 / 微信 56（15 目标，3 个未收录如实标注）/ 两张网站卡各 5 条），合流 86 条，去重后推送 2 条新情报，企业微信推送成功，报告 `reports/Report_20261129_v2.md` 生成。证实网站卡片真正进入情报收集。
+
+### Fixed（端到端测试中发现）
+- 直接用 `python -c` 调引擎时，GBK 控制台下采集内核的 emoji `print` 触发 `UnicodeEncodeError`。生产路径（start.bat `chcp 65001` + backend/main.py reconfigure + main.py reconfigure）已受保护，但 `agent_core.py` CLI 缺编码修复；已按 main.py 同样方式补上 stdout/stderr UTF-8 包装，所有入口健壮。
+
+---
+
+## [2026-11-27] v2.6.0 Fixed：托盘启动仍弹出一个无输出终端窗口（venv pythonw launcher re-exec）
+
+### 根因
+用户反馈点 `silent-start-tray.bat`（即 `start-tray.bat` 的重命名）后仍出现一个标题为 `venv\Scripts\pythonw.exe` 的 WindowsTerminal 空窗口。查证链路：`venv\Scripts\pythonw.exe`（247KB launcher stub）执行脚本时会 re-exec 成控制台版 `python.exe`（系统 Python313），后者带出 `conhost.exe` → 终端窗口。与此前给子进程加的 `CREATE_NO_WINDOW` 无关（stub re-exec 发生在 Python 代码执行前）。另有两个叠加问题：`start-tray.vbs` 原为 UTF-8 含中文，`cscript` 按 ANSI 读取导致第 12 行编译错误、vbs 入口形同虚设；bat 用 `start ""` 默认也会开新窗口。
+
+### Fixed
+1. **托盘宿主改用系统原生 `pythonw.exe`**：`tray_launcher.py` 从 `venv/pyvenv.cfg` 的 `home` 定位系统 `pythonw.exe`，并在 `sys.path` 注入 venv 的 `site-packages`；不再经 venv launcher stub，无 re-exec、无 conhost。
+2. **`start-tray.vbs` 改为纯 ASCII 并去读 pyvenv.cfg 的 home**（顺带修复 `home` 值末尾 `vbCr` 未 Trim 导致路径错误、vbs 静默退出的问题）；bat/`start.bat --tray` 统一转发到 vbs，不再用 `start ""`。
+
+### 验证
+- `py_compile`、`--check` 通过（system pythonw 定位正确、依赖 OK）。
+- 实测 vbs 启动后：托盘宿主为系统 `Python313\pythonw.exe`，无 `python.exe` re-exec 子进程、无 conhost、无 pythonw 标题窗口；前后端端口 8138/7860 恢复监听。ASMR 项目的窗口经核对与本进程无关。
+
+---
+
+## [2026-11-27] v2.6.0 Added：静默托盘启动（无终端窗口，右键退出）
+
+### Added
+1. **托盘管理器 `tray_launcher.py`**：用 `pythonw` 无控制台运行，以 `CREATE_NO_WINDOW` 拉起 uvicorn(8138)/vite(7860) 两个无窗口子进程；端口已占用时跳过重复拉起，带超时等待（90s）与日志落盘（`logs/{tray_launcher,backend,frontend}.log`）。右键菜单：打开界面、打开 API 文档、查看日志文件、退出（用 `taskkill /F /T` 按进程树清理前后端）。
+2. **启动入口**：新增 `start-tray.vbs`（双击完全无窗口，自带依赖检查提示）与 `start-tray.bat`（批处理入口）；`start.bat --tray` 走同一托盘模式，原双终端模式保持不变。
+3. **依赖**：`requirements.txt` 新增 `pystray>=0.19.0`（Pillow 已有）。
+
+### 验证
+- `tray_launcher.py --check` 依赖/端口探测通过；`py_compile` 通过；实测 `pythonw` 拉起后无终端窗口、前后端端口就绪、退出后进程树清理。
+
+---
+
 ## [2026-11-22] v2.6.0 Changed：统一全项目版本标识至 v2.6.0（与 changelog / GitHub Release 对齐）
 
 ### Changed

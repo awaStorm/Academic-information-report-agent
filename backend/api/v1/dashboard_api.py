@@ -27,7 +27,7 @@ async def get_records(
     if not end_date:
         end_date = datetime.now().strftime("%Y-%m-%d")
 
-    platform_map = {"all": None, "chaoxing": "chaoxing", "wechat": "wechat"}
+    platform_map = {"all": None, "chaoxing": "chaoxing", "wechat": "wechat", "generic": "generic"}
     pf = platform_map.get(platform, None)
 
     memory = AgentMemory()

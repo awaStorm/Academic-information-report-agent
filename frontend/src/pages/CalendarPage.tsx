@@ -285,8 +285,8 @@ const CalendarPage: React.FC = () => {
                         <span className="text-xs text-gray-500">{item.push_time?.slice(11, 16)}</span>
                       </div>
                       <div className="flex gap-2 mb-1.5">
-                        <span className={`text-xs px-2 py-0.5 rounded ${item.platform === "wechat" ? "text-green-400 bg-green-400/10" : "text-blue-400 bg-blue-400/10"}`}>
-                          {item.platform === "wechat" ? "WeChat" : "ChaoXing"}
+                        <span className={`text-xs px-2 py-0.5 rounded ${item.platform === "wechat" ? "text-green-400 bg-green-400/10" : item.platform === "generic" ? "text-violet-400 bg-violet-400/10" : "text-blue-400 bg-blue-400/10"}`}>
+                          {item.platform === "wechat" ? "WeChat" : item.platform === "generic" ? "网站" : "ChaoXing"}
                         </span>
                         <span className="text-xs px-2 py-0.5 rounded text-gray-400 bg-gray-400/10">{item.category}</span>
                       </div>

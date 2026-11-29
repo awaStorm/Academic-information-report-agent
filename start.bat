@@ -3,6 +3,18 @@ chcp 65001 >nul
 title AIRA - 启动器
 cd /d "%~dp0"
 
+:: --tray: 静默托盘模式，无终端窗口；关闭走托盘右键菜单
+if /i "%~1"=="--tray" (
+    if not exist "start-tray.vbs" (
+        echo [ERROR] start-tray.vbs not found.
+        pause
+        exit /b 1
+    )
+    cscript //nologo "start-tray.vbs"
+    echo Started in tray mode. Right-click the tray icon to quit.
+    exit /b 0
+)
+
 echo ============================================
 echo   Academic-information-report-agent v2.0
 echo   Trying to start all services...

@@ -93,6 +93,7 @@ const DashboardPage: React.FC = () => {
             <option value="all">全部</option>
             <option value="wechat">微信</option>
             <option value="chaoxing">超星</option>
+            <option value="generic">网站信源</option>
           </select>
         </div>
         <button className="btn-primary" onClick={loadData} disabled={loading}>
@@ -121,8 +122,8 @@ const DashboardPage: React.FC = () => {
                 <span className="text-xs text-gray-500">{record.push_time}</span>
               </div>
               <div className="flex gap-2 mb-2">
-                <span className={`text-xs px-2 py-0.5 rounded ${record.platform === "wechat" ? "text-green-400 bg-green-400/10" : "text-blue-400 bg-blue-400/10"}`}>
-                  {record.platform === "wechat" ? "WeChat" : "ChaoXing"}
+                <span className={`text-xs px-2 py-0.5 rounded ${record.platform === "wechat" ? "text-green-400 bg-green-400/10" : record.platform === "generic" ? "text-violet-400 bg-violet-400/10" : "text-blue-400 bg-blue-400/10"}`}>
+                  {record.platform === "wechat" ? "WeChat" : record.platform === "generic" ? "网站" : "ChaoXing"}
                 </span>
                 <span className={`text-xs px-2 py-0.5 rounded ${categoryColors[record.category] || "text-gray-400 bg-gray-400/10"}`}>
                   {record.category}
